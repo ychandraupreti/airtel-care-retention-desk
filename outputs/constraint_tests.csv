@@ -1,0 +1,7 @@
+test,raised,message
+fk_unknown_plan,TRUE,FOREIGN KEY constraint failed
+pk_duplicate,TRUE,UNIQUE constraint failed: subscribers.subscriber_id
+unique_phone,TRUE,UNIQUE constraint failed: subscribers.phone
+not_null_name,TRUE,NOT NULL constraint failed: subscribers.name
+fk_unknown_subscriber,TRUE,FOREIGN KEY constraint failed
+defaults,FALSE,country=India;support_calls_30d=0
