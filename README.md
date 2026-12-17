@@ -262,9 +262,186 @@ The defaults test also checks `country=India;support_calls_30d=0`. All test inse
 
 **Source:** `outputs/constraint_tests.csv`.
 
-## Part C — Statistical Evidence
+## Part C — Statistical Evidence (14 marks)
 
-Pending implementation. Answers C-1 to C-4 and measured outputs will be added after Part C is executed.
+### Implementation and input data
+
+Part C tests whether the care desk meets its 24-hour mean resolution target and measures how reliable the statistical evidence is. It uses the 3,492 closed tickets in `data/clean/tickets.csv` (76 open tickets are excluded from resolution-time calculations), the 30 agents in `data/agents.csv` and the feature table `outputs/subscriber_features.csv` from Part B.
+
+- `part_c_stats.py`: implements C1–C4 through `describe_and_flag()`, `sample_and_clt()`, `hypothesis_tests()` and `intervals_and_errors()`.
+- `charts.py`: implements the three required in-memory chart functions for C5.
+- `tests/test_charts.py`: contains six automated tests covering every chart assertion.
+- `pytest.ini`: configures imports from the repository root using exactly two lines: `[pytest]` and `pythonpath = .`.
+
+**Results status:** All eight locally generated Part C output files were reviewed against the problem statement. The seven statistical reports match the required numerical values or tolerance bands, and the chart-test log confirms six tests passed in 6.81 seconds. The chart finding for the numeric correlation matrix is based on the tested Part B q09 feature table; the heatmap value was not independently re-computed from a locally uploaded feature table. Execution times may differ.
+
+### C1 — Descriptive statistics and outlier detection
+
+Sample standard deviation uses `ddof=1`; population standard deviation uses `ddof=0`. Skewness is calculated using pandas.
+
+| Metric | Result |
+|---|---:|
+| Closed tickets (n) | 3,492 |
+| Mean resolution (hours) | 26.07 |
+| Median resolution (hours) | 21.90 |
+| Sample standard deviation | 16.71 |
+| Population standard deviation | 16.70 |
+| Skewness | 2.06 |
+| First quartile (Q1) | 14.90 |
+| Third quartile (Q3) | 32.90 |
+
+Mean resolution is 2.07 hours above the 24-hour target. The positive skew indicates a long right tail of slow tickets.
+
+**Source:** `outputs/descriptives.csv`.
+
+The interquartile range (IQR) is 18 hours. For each multiplier k, the upper fence is Q3 + k × IQR. The IQR rule counts tickets strictly above the upper fence; the z-score rule uses population standard deviation and flags absolute z-scores greater than 3.
+
+| Method | Parameter | Tickets flagged |
+|---|---:|---:|
+| IQR | 1.0 | 254 |
+| IQR | 1.5 | 160 |
+| IQR | 3.0 | 34 |
+| z-score | 3 | 64 |
+
+**Source:** `outputs/outliers.csv`.
+
+### C2 — Sampling and Central Limit Theorem
+
+The three sampling methods are simple random sampling (400 tickets, seed 7), proportional stratified sampling by city (seed 7) and convenience sampling (first 400 records sorted by city and ticket ID). Mean error is the absolute difference from the population mean. City total variation distance (TVD) is half the sum of absolute differences in city proportions.
+
+| Method | Sample size | Mean error (hours) | City TVD |
+|---|---:|---:|---:|
+| srs | 400 | 0.4896 | 0.0632 |
+| stratified | 399 | 1.3555 | 0.0024 |
+| convenience | 400 | 2.9361 | 0.8276 |
+
+Stratified sampling best preserves the city distribution, although simple random sampling has the lowest mean error in this particular run. Convenience sampling is biased toward the first city in the sorted data.
+
+**Source:** `outputs/sampling.csv`.
+
+For the Central Limit Theorem experiment, 500 samples of 50 closed tickets are drawn with replacement using `np.random.default_rng(42)` and the original CSV row order.
+
+| Metric | Result |
+|---|---:|
+| empirical_sd_of_means | 2.4345 |
+| theoretical_se | 2.3624 |
+| ratio | 1.0305 |
+| skew_of_means | 0.5184 |
+| skew_of_population | 2.0574 |
+
+The theoretical standard error is population standard deviation divided by the square root of 50. The empirical SD uses sample standard deviation (`ddof=1`), a documented implementation choice. The ratio is close to 1 and the sample means are less skewed than the population, supporting the CLT.
+
+**Source:** `outputs/clt.json`.
+
+### C3 — Five hypothesis tests
+
+All tests use a significance level of 0.05. T statistics are computed from NumPy formulas; SciPy provides p-values, ANOVA and chi-square calculations. Following the brief, T2 uses the Welch standard error with degrees of freedom n1 + n2 − 2 instead of the usual Welch–Satterthwaite formula. T4 records the between-groups degrees of freedom (3); the within-groups degrees of freedom is 2,217.
+
+| Test | Method | Statistic | df | p-value | Decision |
+|---|---|---:|---:|---:|---|
+| T1 | One-sample t-test: mean vs 24 hours | 7.30 | 3491 | 3.44e-13 | reject_H0 |
+| T2 | Independent two-sample t-test: weekday vs weekend | -1.34 | 3490 | 0.1799 | fail_to_reject_H0 |
+| T3 | Paired t-test: agent hours before vs after | 4.82 | 29 | 4.19e-05 | reject_H0 |
+| T4 | One-way ANOVA: four metro cities | 12.38 | 3 | 4.96e-08 | reject_H0 |
+| T5 | Chi-square independence: metro city vs channel | 42.39 | 6 | 1.54e-07 | reject_H0 |
+
+**Source:** `outputs/hypothesis_tests.csv`.
+
+### C4 — Confidence intervals and simulated error rates
+
+The 95% confidence interval for each metro city uses the sample mean ± t critical value × sample standard deviation / square root of n.
+
+| City | Closed tickets | Mean hours | 95% CI low | 95% CI high |
+|---|---:|---:|---:|---:|
+| Bengaluru | 602 | 23.55 | 22.35 | 24.74 |
+| Delhi | 651 | 25.84 | 24.49 | 27.20 |
+| Hyderabad | 397 | 30.12 | 28.19 | 32.06 |
+| Mumbai | 571 | 25.83 | 24.57 | 27.10 |
+
+Hyderabad has the highest observed mean resolution time among the four cities. Bengaluru's interval includes 24 hours, while the other three intervals are above 24 hours.
+
+**Source:** `outputs/confidence_intervals.csv`.
+
+For each scenario, shift the resolution-hour population to the specified true mean, draw 2,000 samples with replacement, reset `np.random.default_rng(11)` for each scenario and apply a two-sided one-sample t-test against 24 hours using the 5% critical value.
+
+| True mean (hours) | Sample size | Rejection rate | Interpretation |
+|---:|---:|---:|---|
+| 24 | 40 | 0.0685 | Type I error rate: 6.85% |
+| 28 | 40 | 0.2600 | Power: 26.00% |
+| 24 | 160 | 0.0555 | Type I error rate: 5.55% |
+| 28 | 160 | 0.8915 | Power: 89.15% |
+
+At a true mean of 28 hours, the Type II error rate decreases from 74.00% to 10.85% as the sample size increases from 40 to 160.
+
+**Source:** `outputs/error_rates.csv`.
+
+### C5 — Chart functions and automated testing
+
+All three chart functions return matplotlib Figure objects using the non-interactive Agg backend without saving images.
+
+| Function | Description | Key finding |
+|---|---|---|
+| `chart_city_bar(tickets)` | Mean resolution hours for the four metro cities; zero y-axis baseline and no legend | Hyderabad: highest mean, 30.12 hours |
+| `chart_resolution_hist(tickets)` | Resolution-hour distribution with 30 bins | Median: 21.9 hours; right-skewed |
+| `chart_corr_heatmap(features)` | Correlation matrix of numeric subscriber features, including churn and potential leakage columns for exploratory analysis | `retention_offer_declined` has the strongest absolute numeric correlation with churn (r = 0.82) |
+
+The six chart tests are:
+
+1. `test_city_bar_title_has_a_digit`
+2. `test_city_bar_y_axis_starts_at_zero`
+3. `test_city_bar_no_legend` (also checks four bars)
+4. `test_hist_title_has_a_digit`
+5. `test_hist_has_more_than_five_bars`
+6. `test_heatmap_title_has_a_digit`
+
+Figures are closed using `plt.close(fig)` even if an assertion fails. The local test run reported **6 passed in 6.81s**, as recorded in `outputs/pytest_charts.txt`. Do not save or commit rendered chart images.
+
+### Required outputs and acceptance criteria
+
+| File | Required check |
+|---|---|
+| `outputs/descriptives.csv` | Eight metrics; match reference values above, skew within ±0.03 |
+| `outputs/outliers.csv` | Exact counts 254, 160, 34 and 64 |
+| `outputs/sampling.csv` | SRS n=400; stratified n=395–405 and TVD ≤0.01; convenience n=400, mean error ≥2 and TVD ≥0.8 |
+| `outputs/clt.json` | Empirical SD 2.2–2.6; theoretical SE 2.36 ±0.01; ratio 0.9–1.1; mean skew closer to zero |
+| `outputs/hypothesis_tests.csv` | T1–T3 statistics within ±0.01, T4–T5 within ±0.05; required df and decisions; T1/T3 p<0.001, T2 p=0.10–0.30, T4 p<1e-6, T5 p<1e-5 |
+| `outputs/confidence_intervals.csv` | Four metro sample counts and intervals match reference, with interval tolerance ±0.05 hours |
+| `outputs/error_rates.csv` | Four scenarios with rates in 0.04–0.09, 0.20–0.32, 0.04–0.07 and 0.85–0.93 respectively |
+| `outputs/pytest_charts.txt` | All six chart tests pass |
+
+### C-1. Hypothesis tests
+
+| Test | H0 (null hypothesis) | H1 (alternative hypothesis) | Reason for test and decision |
+|---|---|---|---|
+| T1 | Mean resolution equals 24 hours. | Mean resolution differs from 24 hours. | A one-sample t-test compares one mean with a target; reject H0 because the mean of 26.07 hours is significantly above 24 hours. |
+| T2 | Weekday and weekend means are equal. | The two means differ. | An independent two-sample t-test compares separate groups of tickets; fail to reject H0 (p=0.1799), as evidence of a difference is insufficient. |
+| T3 | Mean before-after difference is zero. | Mean difference is not zero. | A paired t-test compares the same agents twice; reject H0 (t=4.82), showing hours are significantly lower after the intervention. |
+| T4 | All four metro city means are equal. | At least one city mean differs. | ANOVA compares more than two means; reject H0 (F=12.38), showing resolution times differ across metros. |
+| T5 | City and channel are independent. | City and channel are associated. | Chi-square compares categorical counts; reject H0 (chi-square=42.39), showing channel mix varies by city. |
+
+These results show statistical associations and differences in synthetic data; they do not establish causality or actual telecom service performance.
+
+**Sources:** `outputs/hypothesis_tests.csv`, `outputs/descriptives.csv`.
+
+### C-2. Trade-off — Sample size
+
+For 40 tickets, the Type I error rate was 6.85% and power at a true mean of 28 hours was 26%. For 160 tickets, the Type I error rate was 5.55% and power increased to 89.15%. I would choose 160 tickets for important studies because power increases by 63.15 percentage points, reducing the chance of missing a genuine difference. However, it requires reviewing 120 extra tickets per study.
+
+**Source:** `outputs/error_rates.csv`.
+
+### C-3. Chart selection
+
+- **Bar chart — Care managers:** Hyderabad has the highest average resolution time of 30.12 hours among the four metro cities. Bars make the city averages easy to compare.
+- **Histogram — Service quality team:** The median resolution time is 21.9 hours, with a long right tail. A histogram shows the distribution and unusually slow tickets.
+- **Heatmap — Machine learning team:** `retention_offer_declined` has a correlation of 0.82 with churn. A heatmap makes relationships and possible data leakage visible; this feature is assessed for leakage in Part D and the correlation does not prove causation.
+
+**Sources:** `charts.py`, `outputs/confidence_intervals.csv`, `outputs/descriptives.csv` and `outputs/subscriber_features.csv`.
+
+### C-4. Trade-off — Outlier detection
+
+I would use IQR 1.5 because it flags 160 slow tickets for manual review. The looser IQR 1.0 rule flags 254 tickets, requiring 94 extra reviews; the stricter IQR 3.0 rule flags only 34, leaving 126 tickets unflagged compared with IQR 1.5. The z-score rule flags 64 tickets but is sensitive to the skewed distribution.
+
+**Source:** `outputs/outliers.csv`.
 
 ## Part D — Churn Model, Leakage Check and Outreach Threshold
 
@@ -280,13 +457,15 @@ Pending implementation. Answers E-1 to E-4 and measured extraction, retrieval, g
 |---|---|---|---|---|
 | A-2 | Global mean vs global median vs plan median | MAE: INR 194.38, INR 187.15 and INR 50.25, respectively (`outputs/imputation_experiment.csv`) | Plan median | Requires enough observations per plan; may be less reliable for small plan groups and does not capture individual billing variation. |
 | B-1 | SQLite vs pandas vs DuckDB | q07: 0.014601s, 0.008078s, 0.082979s; q08: 0.046107s, 0.420777s, 0.025374s, respectively (`outputs/engine_comparison.csv`) | DuckDB for large analytical jobs | Additional dependency and slower q07 execution on the small dataset; large-scale performance still needs testing. |
+| C-2 | Sample sizes 40 vs 160 | Type I error: 6.85% vs 5.55%; power at 28 hours: 26% vs 89.15% (`outputs/error_rates.csv`) | 160 tickets for important studies | 120 additional tickets per study; four times the sample size. |
+| C-4 | IQR 1.0 vs 1.5 vs 3.0 vs z-score 3 | 254, 160, 34 and 64 flagged tickets, respectively (`outputs/outliers.csv`) | IQR 1.5 | 126 more reviews than IQR 3.0; 94 fewer tickets flagged than IQR 1.0. |
 
-The remaining eight entries (C-2, C-4, D-2, D-3, D-4, E-1, E-2 and E-4) will be added using the measured results of those parts.
+Four of the ten trade-off entries are documented. The remaining six entries (D-2, D-3, D-4, E-1, E-2 and E-4) will be added using the measured results of those parts.
 
 ## Decision memo
 
-Pending completion of Parts C–E. The final memo will be no more than 250 words and will recommend a model, outreach threshold, extraction attempt limit and retrieval configuration, supported by measured results and three key risks.
+Pending completion of Parts D–E. The final memo will be no more than 250 words and will recommend a model, outreach threshold, extraction attempt limit and retrieval configuration, supported by measured results and three key risks.
 
 ## Reproducibility and submission
 
-All scripts and generated text outputs must be committed together with the pinned `requirements.txt`. The four provided scripts remain unchanged. Raw generated data is not edited manually. The project runs offline once the dependencies have been installed. The generated SQLite database, virtual environment, secrets and cache files are excluded from Git. All work stays in a single public repository on the `main` branch. The final submission will include all five parts, 17 numbered answers, a ten-entry trade-off ledger and the decision memo.
+All scripts and generated text outputs must be committed together with the pinned `requirements.txt`. The four provided scripts remain unchanged. Raw generated data is not edited manually. The project runs offline once the dependencies have been installed. The generated SQLite database, virtual environment, secrets and cache files are excluded from Git. Keep the generated CSV, JSON and text reports, including the chart-test log. Do not commit rendered chart images. All work stays in a single public repository on the `main` branch. The final submission will include all five parts, 17 numbered answers, a ten-entry trade-off ledger and the decision memo.
